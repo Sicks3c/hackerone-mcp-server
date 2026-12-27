@@ -51,7 +51,7 @@ Or add manually to `~/.claude.json`:
 ```bash
 claude
 > /mcp
-# You should see "hackerone" listed with 16 tools
+# You should see "hackerone" listed with 35 tools
 ```
 
 ## Tools
@@ -60,7 +60,9 @@ claude
 
 | Tool | Description |
 |------|-------------|
-| `search_reports` | Search and filter your reports by keyword, program, severity, or state |
+| `search_reports` | Search and filter your reports, newest first, by keyword, program, severity, state, or `needs_action` |
+| `get_reports_needing_reply` | Reports waiting for you, with the last message from the program |
+| `presubmit_check` | Before submitting: program open, asset in scope, required fields and files present, exclusions, your own similar reports |
 | `get_report` | Get full report details including CVSS vector, bounty amounts, and attachments |
 | `get_report_with_conversation` | Get a report with its triage conversation thread |
 | `get_report_activities` | Get activity timeline (comments, state changes, bounties) |
@@ -73,14 +75,35 @@ claude
 | `get_balance` | Get your current unpaid bounty balance |
 | `analyze_report_patterns` | Analyze your hunting patterns (severity distribution, top programs, weakness types) |
 | `search_disclosed_reports` | Search publicly disclosed reports on hacktivity — great for recon and learning |
+| `get_notifications` | Your notification feed: triage replies, state changes, bounties |
+| `get_invitations` | Private program and pentest invitations |
+| `get_payouts` | Payout history |
+| `get_bounty_table` | A program's bounty ranges by severity |
+| `get_program_scope_exclusions` | What a program excludes |
+| `get_program_custom_fields` | Extra fields a program asks for on reports |
+| `get_program_policy_versions` | Policy change history |
+| `get_program_updates` | Program announcements |
+| `list_report_intents` | Your Report Assistant drafts |
+| `get_report_intent` | One draft and its state |
+| `list_report_intent_attachments` | Files attached to a draft |
 
 ### Write
 
 | Tool | Description |
 |------|-------------|
-| `submit_report` | Submit a new vulnerability report to a program |
-| `add_comment` | Add a comment to an existing report (respond to triage) |
-| `close_report` | Withdraw/close one of your own reports |
+| `submit_report` | Submit a new vulnerability report to a program, with its custom fields. Cannot attach files |
+| `prepare_report_with_files` | Create a draft, upload files to it and wait until it is ready. Does not submit; follow with `submit_report_intent` |
+| `add_comment` | Post a public comment on a report (respond to triage). The API cannot post internal comments; limit 20/hour |
+| `create_report_intent` | Start a Report Assistant draft (the program must have it enabled) |
+| `update_report_intent` | Change a draft's description |
+| `delete_report_intent` | Delete a draft |
+| `upload_report_intent_attachments` | Upload local files (absolute paths) to a draft |
+| `delete_report_intent_attachment` | Remove a file from a draft |
+| `submit_report_intent` | Submit a draft in `ready_to_submit` state. This files a real report |
+
+The API has no way to attach files to a direct submission or a comment, or to close a report. Drafts are the only route for files, and the program must have Report Assistant enabled.
+
+Write requests are not resent after a network error, so a comment or report is never posted twice by a retry. If one fails that way, check the report before trying again.
 
 ## Usage Examples
 

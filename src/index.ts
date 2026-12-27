@@ -17,9 +17,9 @@ import {
   getBalance,
   submitReport,
   addComment,
-  closeReport,
   searchDisclosedReports,
 } from "./h1client.js";
+import { registerExtraTools } from "./extra.js";
 
 const server = new McpServer({
   name: "hackerone",
@@ -29,7 +29,7 @@ const server = new McpServer({
 // ── Tool: search_reports ───────────────────────────────────────────
 server.tool(
   "search_reports",
-  "Search and list your HackerOne reports. Filter by keyword, program, severity, or state. Great for finding past reports to reference when drafting new ones.",
+  "Search and list your HackerOne reports. Newest first. Filter by keyword, program, severity, state, or needs_action. Great for finding past reports to reference when drafting new ones.",
   {
     query: z
       .string()
@@ -69,8 +69,12 @@ server.tool(
       .string()
       .optional()
       .describe(
-        "Sort field (e.g. 'reports.created_at' or '-reports.created_at' for desc)"
+        "created_at, submitted_at or last_public_activity_at; prefix with - for newest first (default -created_at)"
       ),
+    needs_action: z
+      .boolean()
+      .optional()
+      .describe("true = only reports waiting for you to act"),
   },
   async (params) => {
     try {
@@ -461,7 +465,7 @@ server.tool(
 // ── Tool: submit_report ───────────────────────────────────────────
 server.tool(
   "submit_report",
-  "Submit a new vulnerability report to a HackerOne program. Returns the new report ID and URL. Use get_program_scope and get_program_weaknesses first to get the right scope/weakness IDs.",
+  "Submit a new vulnerability report to a HackerOne program. Returns the new report ID and URL. Run presubmit_check first. Use get_program_scope and get_program_weaknesses to get the right scope/weakness IDs. Cannot attach files: use prepare_report_with_files for that.",
   {
     program_handle: z
       .string()
@@ -492,6 +496,20 @@ server.tool(
       .describe(
         "Scope asset ID from get_program_scope (the numeric id field)"
       ),
+    custom_field_values: z
+      .array(
+        z.object({
+          custom_field_attribute_id: z.number().int(),
+          value: z
+            .string()
+            .optional()
+            .describe("Text, a list item, or 'true'/'false' for a checkbox"),
+        })
+      )
+      .optional()
+      .describe(
+        "Extra fields the program asks for; IDs from get_program_custom_fields"
+      ),
   },
   async (params) => {
     try {
@@ -516,49 +534,14 @@ server.tool(
 // ── Tool: add_comment ─────────────────────────────────────────────
 server.tool(
   "add_comment",
-  "Add a comment to an existing HackerOne report. Use this to respond to triage questions or provide additional information.",
+  "Post a PUBLIC comment on one of your own or collaborated HackerOne reports, e.g. to answer triage. The API has no internal comments: the program sees it, and replying to a Needs-more-info report hands it back to them. Limit 20 per hour.",
   {
     report_id: z.string().describe("The HackerOne report ID"),
     message: z.string().describe("Comment text (supports markdown)"),
-    internal: z
-      .boolean()
-      .optional()
-      .describe("If true, comment is only visible to the team (default false)"),
-  },
-  async ({ report_id, message, internal }) => {
-    try {
-      const result = await addComment(report_id, message, internal ?? false);
-      return {
-        content: [
-          {
-            type: "text" as const,
-            text: JSON.stringify(result, null, 2),
-          },
-        ],
-      };
-    } catch (err: any) {
-      return {
-        content: [{ type: "text" as const, text: `Error: ${err.message}` }],
-        isError: true,
-      };
-    }
-  }
-);
-
-// ── Tool: close_report ────────────────────────────────────────────
-server.tool(
-  "close_report",
-  "Withdraw/close one of your own HackerOne reports. Sends a close request with an optional message.",
-  {
-    report_id: z.string().describe("The HackerOne report ID to close"),
-    message: z
-      .string()
-      .optional()
-      .describe("Reason for closing (default: 'Withdrawing this report.')"),
   },
   async ({ report_id, message }) => {
     try {
-      const result = await closeReport(report_id, message);
+      const result = await addComment(report_id, message);
       return {
         content: [
           {
@@ -615,6 +598,8 @@ server.tool(
     }
   }
 );
+
+registerExtraTools(server);
 
 // ── Start server ───────────────────────────────────────────────────
 async function main() {

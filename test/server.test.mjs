@@ -2,6 +2,7 @@
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -281,6 +282,84 @@ test("submit_report files the report without a PoC, or with a bad path, and says
   assert.doesNotMatch(sent("POST")[1].body, /nope\.png/);
 });
 
+const browser = (over = {}) =>
+  writeFile(join(dir, "browser.json"), JSON.stringify({ users: { ctx1: "me" }, steps: [], ...over }));
+
+const filed = (over = {}) => ({
+  data: {
+    id: "5",
+    attributes: { title: "t" },
+    relationships: {
+      severity: { data: { attributes: { rating: "medium", cvss_vector_string: null } } },
+      weakness: { data: { attributes: { name: "IDOR" } } },
+      structured_scope: { data: { attributes: { asset_identifier: "api.acme.com" } } },
+      ...over,
+    },
+  },
+});
+const full = {
+  program_handle: "acme", title: "t", vulnerability_information: "1. one\n\n2. two", impact: "i",
+  severity_rating: "medium", weakness_id: "55", structured_scope_id: "261",
+};
+
+test("submit_report sends severity, weakness and asset, then posts the PoC files itself", async () => {
+  await browser();
+  routes["POST /hackers/reports"] = { data: { id: "5", attributes: { title: "t" } } };
+  routes["GET /hackers/reports/5"] = () =>
+    readFileSync(join(dir, "browser.json"), "utf8").includes('"post"')
+      ? { data: { ...filed().data, relationships: { ...filed().data.relationships, activities: { data: [comment(1, "me", "see files", ["poc.png"])] } } } }
+      : filed();
+  const out = (await run("submit_report", { ...full, poc_files: [png], poc_comment: "see files" })).json;
+  const attrs = JSON.parse(sent("POST")[0].body).data.attributes;
+  assert.deepEqual(
+    [attrs.severity_rating, attrs.weakness_id, attrs.structured_scope_id, attrs.vulnerability_information],
+    ["medium", 55, 261, full.vulnerability_information]
+  );
+  assert.deepEqual(out.filed_as.missing, []);
+  assert.equal(out.poc.attached, true);
+  assert.deepEqual(out.poc.files, ["poc.png"]);
+  assert.equal(sent("POST").length, 1);
+});
+
+test("submit_report stays filed when the files cannot be posted, and says which fields are empty", async () => {
+  await browser({ users: { ctx: "someone-else" } });
+  routes["POST /hackers/reports"] = { data: { id: "5", attributes: { title: "t" } } };
+  routes["GET /hackers/reports/5"] = filed({ weakness: undefined });
+  const res = await run("submit_report", { ...full, poc_files: [png] });
+  assert.equal(res.error, false);
+  assert.equal(res.json.id, "5");
+  assert.deepEqual(res.json.filed_as.missing, ["weakness"]);
+  assert.equal(res.json.poc.attached, false);
+  assert.match(res.json.poc.error, /^Nothing was posted/);
+  assert.match(res.json.poc.next, /Do not submit the report again/);
+});
+
+test("submit_report does not file the same title twice in a day", async () => {
+  routes["POST /hackers/reports"] = { data: { id: "5", attributes: { title: "t" } } };
+  const mine = (created_at) => ({ data: [report(4, { title: "t", created_at })] });
+  routes["GET /hackers/me/reports"] = mine(new Date().toISOString());
+  const again = await run("submit_report", full);
+  assert.equal(again.error, true);
+  assert.match(again.text, /Not filed.*\(4\)/);
+  assert.equal(sent("POST").length, 0);
+  routes["GET /hackers/me/reports"] = mine("2020-01-01T00:00:00Z");
+  assert.equal((await run("submit_report", full)).error, false);
+  routes["GET /hackers/me/reports"] = [500, { errors: [] }];
+  assert.equal((await run("submit_report", full)).error, false);
+});
+
+test("submit_report_intent finds the filed report and shows what HackerOne stored", async () => {
+  routes["GET /hackers/report_intents/77"] = intent("ready_to_submit", "d");
+  routes["POST /hackers/report_intents/77/submit"] = intent("submitted", "");
+  routes["GET /hackers/report_intents/77/attachments"] = { data: [{ id: "8", type: "attachment", attributes: {} }] };
+  routes["GET /hackers/me/reports"] = { data: [report(5, { title: "T", created_at: new Date().toISOString() })] };
+  routes["GET /hackers/reports/5"] = filed({ weakness: undefined, attachments: { data: [{}, {}] } });
+  const out = (await run("submit_report_intent", { report_intent_id: "77" })).json;
+  assert.equal(out.report_id, "5");
+  assert.equal(out.filed_as.files_on_report, 2);
+  assert.deepEqual(out.filed_as.missing, ["weakness"]);
+});
+
 test("submit_report_intent always submits, and reminds only when the draft has no files", async () => {
   routes["POST /hackers/report_intents/77/submit"] = intent("submitted", "");
   routes["GET /hackers/report_intents/77/attachments"] = { data: [] };
@@ -452,7 +531,7 @@ test("prepare_report_with_files gives the direct route when the program takes no
   routes["POST /hackers/report_intents"] = [403, { errors: [{ status: 403 }] }];
   const r = await draft();
   assert.ok(r.error);
-  assert.match(r.text, /submit_report, then add_comment_with_files/);
+  assert.match(r.text, /submit_report with the same files in poc_files/);
 });
 
 test("prepare_report_with_files names the draft when the upload fails, and tries once", async () => {

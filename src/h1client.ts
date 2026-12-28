@@ -534,6 +534,8 @@ export async function submitReport(opts: {
   custom_field_values?: CustomFieldValue[];
   poc_files?: string[];
 }) {
+  await refuseSecondFiling(opts.program_handle, opts.title);
+
   const relationships: any = {
     program: {
       data: {
@@ -575,8 +577,52 @@ export async function submitReport(opts: {
     title: r.attributes?.title,
     state: r.attributes?.state,
     url: `https://hackerone.com/reports/${r.id}`,
+    filed_as: await filedAs(r.id),
     // Never a reason to refuse: the report is filed either way
     poc: await pocReminder(r.id, opts.poc_files),
+  };
+}
+
+// A call can time out after the report went in. Trying again must not file it twice.
+async function refuseSecondFiling(handle: string, title: string) {
+  const mine = await h1Fetch(
+    "/hackers/me/reports",
+    { "page[size]": "25", sort: "-created_at", "filter[program][]": handle },
+    { skipCache: true }
+  ).catch(() => null);
+  const dayAgo = Date.now() - 24 * 3600 * 1000;
+  const twin = (mine?.data ?? []).find(
+    (r: any) =>
+      r.attributes?.title?.trim() === title.trim() &&
+      Date.parse(r.attributes?.created_at) > dayAgo
+  );
+  if (twin) {
+    throw new Error(
+      `Not filed: you already filed a report with this title in the last 24 hours (${twin.id}). If it is the same bug, only add what is missing there. If it is another bug, give it its own title.`
+    );
+  }
+}
+
+// What HackerOne really stored. Read back, because a draft gets its own guesses
+async function filedAs(reportId: string) {
+  const res = await h1Fetch(`/hackers/reports/${reportId}`, undefined, {
+    skipCache: true,
+  }).catch(() => null);
+  const rel = res?.data?.relationships;
+  if (!rel) return undefined;
+  const severity = rel.severity?.data?.attributes;
+  const fields = {
+    severity: severity?.rating ?? null,
+    weakness: rel.weakness?.data?.attributes?.name ?? null,
+    asset: rel.structured_scope?.data?.attributes?.asset_identifier ?? null,
+  };
+  return {
+    ...fields,
+    cvss: severity?.cvss_vector_string ?? null,
+    files_on_report: rel.attachments?.data?.length ?? 0,
+    missing: Object.entries(fields)
+      .filter(([, value]) => !value)
+      .map(([name]) => name),
   };
 }
 
@@ -786,13 +832,44 @@ export async function deleteReportIntent(id: string) {
   return { deleted: id };
 }
 
+// Submitting a draft does not return the report, so look it up by its title
+async function findFiledDraft(draft: any) {
+  if (!draft?.title) return {};
+  for (let i = 0; i < 4; i++) {
+    if (i) await sleep(1500);
+    const mine = await h1Fetch(
+      "/hackers/me/reports",
+      { "page[size]": "10", sort: "-created_at" },
+      { skipCache: true }
+    ).catch(() => null);
+    if (!mine) return {};
+    const hit = (mine.data ?? []).find(
+      (r: any) =>
+        r.attributes?.title?.trim() === draft.title.trim() &&
+        Date.parse(r.attributes?.created_at) > Date.now() - 10 * 60 * 1000
+    );
+    if (hit) {
+      return {
+        report_id: hit.id,
+        url: `https://hackerone.com/reports/${hit.id}`,
+        filed_as: await filedAs(hit.id),
+      };
+    }
+  }
+  return {};
+}
+
 export async function submitReportIntent(id: string) {
+  const draft = await getReportIntent(id).catch(() => null);
   // Only for the reminder below: a failed look-up must not stop the submission
   const files = await listReportIntentAttachments(id).then(
     (a) => a.items?.length as number | undefined,
     () => undefined
   );
-  const result = shape(await h1Write("POST", `${intentPath(id)}/submit`));
+  const result = {
+    ...shape(await h1Write("POST", `${intentPath(id)}/submit`)),
+    ...(await findFiledDraft(draft)),
+  };
   if (files !== 0) return result;
   return {
     ...result,
@@ -875,7 +952,7 @@ export async function deleteReportIntentAttachment(
 }
 
 const DIRECT_ROUTE =
-  "If this program cannot take the draft, file it without one: after the operator's yes, submit_report, then add_comment_with_files with the same files. File it one way only, never both.";
+  "File it without a draft instead: after the operator's yes, submit_report with the same files in poc_files. File it one way only, never both.";
 
 // ── Draft with files, ready for the operator's yes ────────────────
 export async function prepareReportWithFiles(opts: {
@@ -951,7 +1028,7 @@ export async function prepareReportWithFiles(opts: {
     next: !allFiles
       ? `Only ${files.length} of ${opts.file_paths.length} files are on the draft. Fix that before submitting.`
       : ready
-        ? "Show the operator the title, description and files above. Only after their yes, call submit_report_intent."
+        ? "HackerOne picks the severity and asset of a draft itself, leaves the weakness empty and often rewrites the text. To keep yours, delete this draft and use submit_report with poc_files. Otherwise show the operator the title, description and files above, and only after their yes call submit_report_intent."
         : draft.state === "update_required"
           ? `HackerOne wants more detail before this can be submitted${draft.has_failing_jobs ? ` (failed: ${failedJobs(draft)})` : "; the API does not say what"}. Complete the text with update_report_intent, or delete the draft. ${DIRECT_ROUTE}`
           : "Not ready yet. Check again with get_report_intent; do not create another draft.",
@@ -1192,6 +1269,8 @@ export async function presubmitCheck(opts: {
   }
   if (requirements.weakness_required && !opts.weakness_id) {
     problems.push("The program requires a weakness (get_program_weaknesses).");
+  } else if (!opts.weakness_id) {
+    warnings.push("No weakness given. Pick one with get_program_weaknesses and pass it to submit_report.");
   }
 
   const matches = scopes
@@ -1242,7 +1321,7 @@ export async function presubmitCheck(opts: {
   problems.push(...(await fileProblems(opts.file_paths ?? [])));
   if (!opts.file_paths?.length) {
     warnings.push(
-      "No PoC file given. Every report should carry one (screenshot, video or script): put it on the draft, or post it with add_comment_with_files right after submitting."
+      "No PoC file given. Every report should carry one (screenshot, video or script): pass it to submit_report in poc_files."
     );
   }
 

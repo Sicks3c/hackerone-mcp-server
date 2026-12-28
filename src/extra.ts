@@ -193,7 +193,7 @@ export function registerExtraTools(server: McpServer): void {
   // ── Report intents (Report Assistant drafts) ────────────────────
   server.tool(
     "prepare_report_with_files",
-    "Prepare a report that has attachments: creates a draft, uploads the files and waits until HackerOne has processed it. Does NOT submit. Show the operator the returned title, description and files, then call submit_report_intent only after their yes. Preferred way to file, because the PoC goes in with the report. Needs Report Assistant on the program; if the draft fails, the result says how to file without one. Drafts have no severity, weakness, asset or custom fields. The files leave this machine.",
+    "Prepare a report that has attachments: creates a draft, uploads the files and waits until HackerOne has processed it. Does NOT submit. Show the operator the returned title, description and files, then call submit_report_intent only after their yes. Use it only when the files must be inside the report itself: HackerOne picks the severity and asset of a draft, leaves the weakness empty and often rewrites the text, and none of that can be set here. submit_report keeps all of it. Needs Report Assistant on the program. The files leave this machine.",
     {
       program_handle: z.string().describe("Program handle"),
       title: z.string().describe("Report title"),
@@ -297,7 +297,7 @@ export function registerExtraTools(server: McpServer): void {
 
   server.tool(
     "submit_report_intent",
-    "SUBMIT a report intent to the program as a real report (state must be ready_to_submit). Irreversible: only with the operator's yes for this named report.",
+    "SUBMIT a report intent to the program as a real report (state must be ready_to_submit). Irreversible: only with the operator's yes for this named report. filed_as shows the severity, weakness, asset and number of files HackerOne stored.",
     { report_intent_id: intentId },
     async ({ report_intent_id }) =>
       reply(() => submitReportIntent(report_intent_id))

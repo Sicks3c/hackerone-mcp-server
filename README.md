@@ -92,7 +92,7 @@ claude
 
 | Tool | Description |
 |------|-------------|
-| `submit_report` | Submit a new vulnerability report to a program, with its custom fields. The API takes no files here; pass `poc_files` and the result reminds you to post them with `add_comment_with_files` |
+| `submit_report` | Submit a complete report in one call: your exact text, severity, weakness, asset and custom fields. `poc_files` are posted as a comment right after, since the API takes no files here. Shows what HackerOne stored, and refuses to file the same title twice in 24 hours |
 | `prepare_report_with_files` | Create a draft, upload files to it and wait until it is ready. Does not submit; follow with `submit_report_intent` |
 | `add_comment` | Post a public comment on a report (respond to triage). Text only. The API cannot post internal comments; limit 20/hour |
 | `add_comment_with_files` | Post one public comment with files (screenshot, video, script) through your signed-in browser. Needs [Interceptor](https://github.com/hacker-valley-media/interceptor) |
@@ -103,7 +103,7 @@ claude
 | `delete_report_intent_attachment` | Remove a file from a draft |
 | `submit_report_intent` | Submit a draft in `ready_to_submit` state. This files a real report |
 
-The API has no way to attach files to a direct submission or a comment, or to close a report. Drafts are its only route for files, and the program must have Report Assistant enabled. A missing PoC file never stops a submission: file the report, then use `add_comment_with_files`, which drives the website instead of the API. It checks that the browser is signed in as `H1_USERNAME`, stops if the comment box holds an unsent draft, posts once, and reads the report back.
+The API has no way to attach files to a direct submission or a comment, or to close a report. Drafts are its only route for files, but HackerOne rewrites a draft's text, picks its severity and asset, and leaves the weakness empty. So `submit_report` is the preferred way: it files the report with your fields, then posts `poc_files` as a comment. A missing PoC file never stops a submission. Comments with files go through `add_comment_with_files`, which drives the website instead of the API. It checks that the browser is signed in as `H1_USERNAME`, stops if the comment box holds an unsent draft, posts once, and reads the report back.
 
 Write requests are not resent after a network error, so a comment or report is never posted twice by a retry. If one fails that way, check the report before trying again.
 

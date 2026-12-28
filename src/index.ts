@@ -15,10 +15,10 @@ import {
   getEarnings,
   getHackerProfile,
   getBalance,
-  submitReport,
   addComment,
   searchDisclosedReports,
 } from "./h1client.js";
+import { submitReportWithPoc } from "./submit.js";
 import { registerExtraTools } from "./extra.js";
 
 const server = new McpServer({
@@ -465,7 +465,7 @@ server.tool(
 // ── Tool: submit_report ───────────────────────────────────────────
 server.tool(
   "submit_report",
-  "Submit a new vulnerability report to a HackerOne program. Returns the new report ID and URL. Run presubmit_check first. Use get_program_scope and get_program_weaknesses to get the right scope/weakness IDs. Files: the API takes none here, so prefer prepare_report_with_files. Use this when the program cannot take a draft, pass the files in poc_files, and post them with add_comment_with_files right after.",
+  "SUBMIT a report to a HackerOne program, complete, in one call: your exact text, severity, weakness, asset, and the PoC files. Preferred way to file. Irreversible: only with the operator's yes on the report, its files and the comment text. Run presubmit_check first; get the IDs from get_program_scope and get_program_weaknesses. The API takes no files here, so poc_files are posted as a public comment right after, through the operator's signed-in browser. If that fails the report is still filed and the result says what to do. filed_as shows what HackerOne stored.",
   {
     program_handle: z
       .string()
@@ -514,12 +514,16 @@ server.tool(
       .array(z.string())
       .optional()
       .describe(
-        "Absolute paths of the PoC files to post right after. Not sent here; the result reminds you to post them"
+        "Absolute paths of the PoC files (screenshot, video, script), posted as a comment right after filing. Check them for secrets and other people's data"
       ),
+    poc_comment: z
+      .string()
+      .optional()
+      .describe("Text of that comment. Default: a line that names the files"),
   },
   async (params) => {
     try {
-      const result = await submitReport(params);
+      const result = await submitReportWithPoc(params);
       return {
         content: [
           {

@@ -2,7 +2,7 @@
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -87,6 +87,8 @@ before(async () => {
         H1_USERNAME: "me",
         H1_API_TOKEN: "test",
         H1_API_BASE: `http://127.0.0.1:${api.address().port}`,
+        INTERCEPTOR_BIN: new URL("./fake-interceptor.mjs", import.meta.url).pathname,
+        FAKE_BROWSER: join(dir, "browser.json"),
       },
       stderr: "ignore",
     })
@@ -114,7 +116,7 @@ const sent = (method) => calls.filter((c) => c.method === method);
 test("close_report is gone and the new tools are listed", async () => {
   const names = (await client.listTools()).tools.map((t) => t.name);
   assert.ok(!names.includes("close_report"));
-  for (const n of ["get_reports_needing_reply", "presubmit_check", "prepare_report_with_files"])
+  for (const n of ["get_reports_needing_reply", "presubmit_check", "prepare_report_with_files", "add_comment_with_files", "get_reports_missing_poc"])
     assert.ok(names.includes(n), n);
 });
 
@@ -258,6 +260,129 @@ test("presubmit_check finds my similar reports", async () => {
   assert.deepEqual(r.own_reports_checked.possible_duplicates.map((d) => d.id), ["3", "2"]);
 });
 
+test("presubmit_check warns, but does not block, when there is no PoC file", async () => {
+  const setup = { scopes: [scope(1, "api.acme.com")] };
+  const without = await presubmit("nopoc", setup);
+  assert.equal(without.blocked, false);
+  assert.match(without.warnings.join(), /No PoC file given/);
+  const withFile = await presubmit("poc", setup, { file_paths: [png] });
+  assert.doesNotMatch(withFile.warnings.join(), /No PoC file/);
+});
+
+test("submit_report files the report without a PoC, or with a bad path, and says what to do next", async () => {
+  routes["POST /hackers/reports"] = { data: { id: "9", attributes: { title: "t" } } };
+  const base = { program_handle: "acme", title: "t", vulnerability_information: "v" };
+  const plain = (await run("submit_report", base)).json;
+  assert.equal(plain.id, "9");
+  assert.match(plain.poc.next, /report 9 with add_comment_with_files/);
+  const bad = (await run("submit_report", { ...base, poc_files: ["/nope.png"] })).json;
+  assert.equal(bad.id, "9");
+  assert.match(bad.poc.problems.join(), /File not found/);
+  assert.doesNotMatch(sent("POST")[1].body, /nope\.png/);
+});
+
+test("submit_report_intent always submits, and reminds only when the draft has no files", async () => {
+  routes["POST /hackers/report_intents/77/submit"] = intent("submitted", "");
+  routes["GET /hackers/report_intents/77/attachments"] = { data: [] };
+  assert.match((await run("submit_report_intent", { report_intent_id: "77" })).json.poc.next, /add_comment_with_files/);
+  routes["GET /hackers/report_intents/77/attachments"] = { data: [{ id: "8", type: "attachment", attributes: {} }] };
+  assert.equal((await run("submit_report_intent", { report_intent_id: "77" })).json.poc, undefined);
+  routes["GET /hackers/report_intents/77/attachments"] = [500, { errors: [] }];
+  assert.equal((await run("submit_report_intent", { report_intent_id: "77" })).error, false);
+  assert.equal(sent("POST").length, 3);
+});
+
+const comment = (id, username, message, files = []) => ({
+  id: String(id),
+  type: "activity-comment",
+  attributes: { message, created_at: "2026-12-02" },
+  relationships: {
+    actor: { data: { type: "user", attributes: { username } } },
+    attachments: { data: files.map((file_name) => ({ attributes: { file_name } })) },
+  },
+});
+
+test("get_reports_missing_poc counts my files on the report or a comment, not the program's", async () => {
+  const mine = [1, 2, 3, 4].map((n) => report(n));
+  routes["GET /hackers/me/reports"] = (c) => ({ data: c.query["filter[state][]"] === "new" ? mine : [] });
+  const full = (n, activities, attachments = []) => {
+    const r = report(n);
+    r.relationships.activities = { data: activities };
+    r.relationships.attachments = { data: attachments };
+    routes[`GET /hackers/reports/${n}`] = { data: r };
+  };
+  full(1, [], [{ attributes: { file_name: "a.png" } }]);
+  full(2, [comment(1, "me", "x", ["a.mp4"])]);
+  full(3, [comment(1, "me", "text only")]);
+  full(4, [comment(1, "triager", "see this", ["b.png"])]);
+  const { json } = await run("get_reports_missing_poc");
+  assert.equal(json.open_reports, 4);
+  assert.deepEqual(json.missing_poc.map((r) => r.id).sort(), ["3", "4"]);
+});
+
+// The browser is played by fake-interceptor.mjs; it logs each step to a file
+async function post(browser = {}, over = {}, activities = []) {
+  const file = join(dir, "browser.json");
+  await writeFile(file, JSON.stringify({ users: { ctx1: "me" }, steps: [], ...browser }));
+  let reads = 0;
+  routes["GET /hackers/reports/5"] = () => {
+    const r = report(5);
+    const extra = reads++ && !browser.lost ? [comment(50, "me", "Proof\n\nattached", browser.posted ?? ["poc.png"])] : [];
+    r.relationships.activities = { data: [...activities, ...extra] };
+    return { data: r };
+  };
+  const res = await run("add_comment_with_files", { report_id: "5", message: "Proof\n\nattached", file_paths: [png], ...over });
+  return { ...res, steps: JSON.parse(await readFile(file, "utf8")).steps };
+}
+
+test("add_comment_with_files uploads, types, posts once and reads it back", async () => {
+  const r = await post({ users: { ctx0: "someone-else", "cdp:app": "me", ctx1: "me" } });
+  assert.equal(r.json.comment_id, "50");
+  assert.deepEqual(r.json.files, ["poc.png"]);
+  assert.deepEqual(
+    r.steps.filter((s) => /upload|act|post/.test(s)),
+    ["upload poc.png ctx1", "act Proof\n\nattached", "post"]
+  );
+  assert.equal(r.steps.at(-1), "group close");
+});
+
+test("add_comment_with_files says so when a file is missing from the posted comment", async () => {
+  assert.match((await post({ posted: [] })).json.problem, /Only 0 of 1 files/);
+});
+
+test("add_comment_with_files posts nothing when something is off", async () => {
+  const cases = [
+    [{ users: { ctx1: "someone-else" } }, {}, /no connected browser is signed in to HackerOne as me/],
+    [{ users: { ctx1: null } }, {}, /signed out/],
+    [{ users: {} }, {}, /no browser is connected/],
+    [{ text: "my unsent words" }, {}, /unsent draft/],
+    [{ kind: "Close report" }, {}, /set to "Close report"/],
+    [{ failUpload: true }, {}, /interceptor upload/],
+    [{ mangle: true }, {}, /not the text given/],
+    [{}, { file_paths: [join(dir, "nope.png")] }, /File not found/],
+    [{}, { message: "  " }, /text is empty/],
+    [{}, { file_paths: [png, png] }, /same name/],
+  ];
+  for (const [browser, over, why] of cases) {
+    const r = await post(browser, over);
+    assert.ok(r.error, String(why));
+    assert.match(r.text, /Nothing was posted/);
+    assert.match(r.text, why);
+    assert.ok(!r.steps.includes("post"), String(why));
+  }
+});
+
+test("add_comment_with_files never posts the same text twice", async () => {
+  const r = await post({}, {}, [comment(40, "me", "Proof\r\n\r\nattached")]);
+  assert.match(r.text, /already on the report \(comment 40, 0 files\)/);
+  assert.deepEqual(r.steps, []);
+});
+
+test("add_comment_with_files does not claim success when the comment never shows up", { timeout: 60000 }, async () => {
+  const r = await post({ lost: true });
+  assert.match(r.text, /Not confirmed[\s\S]*Read the report before trying again/);
+});
+
 const draft = (over = {}) => run("prepare_report_with_files", { program_handle: "acme", title: "T", report: "Body", file_paths: [png], ...over });
 
 test("prepare_report_with_files creates no draft when a file is bad", async () => {
@@ -309,6 +434,25 @@ test("prepare_report_with_files stops waiting when HackerOne wants more detail",
   assert.equal(json.ready, false);
   assert.match(json.next, /wants more detail/);
   assert.equal(calls.filter((c) => c.path === "/hackers/report_intents/77").length, 1);
+});
+
+test("prepare_report_with_files keeps waiting after a failed step, since such drafts still become ready", async () => {
+  let reads = 0;
+  routes["POST /hackers/report_intents"] = intent("pending", "");
+  routes["POST /hackers/report_intents/77/attachments"] = { data: [] };
+  const failed = { has_failing_jobs: true, job_status_by_type: { determine_asset: "failed" } };
+  routes["GET /hackers/report_intents/77"] = () => intent(reads++ ? "ready_to_submit" : "pending", "# T\n\nBody", failed);
+  routes["GET /hackers/report_intents/77/attachments"] = {
+    data: [{ id: "8", type: "attachment", attributes: { file_name: "poc.png", file_size: 8 } }],
+  };
+  assert.equal((await draft()).json.ready, true);
+});
+
+test("prepare_report_with_files gives the direct route when the program takes no drafts", async () => {
+  routes["POST /hackers/report_intents"] = [403, { errors: [{ status: 403 }] }];
+  const r = await draft();
+  assert.ok(r.error);
+  assert.match(r.text, /submit_report, then add_comment_with_files/);
 });
 
 test("prepare_report_with_files names the draft when the upload fails, and tries once", async () => {

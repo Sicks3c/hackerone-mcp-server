@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { addCommentWithFiles } from "./browserComment.js";
 import {
   createReportIntent,
   deleteReportIntent,
@@ -9,6 +10,7 @@ import {
   getPayouts,
   getProgramResource,
   getReportIntent,
+  getReportsMissingPoc,
   getReportsNeedingReply,
   listReportIntentAttachments,
   listReportIntents,
@@ -113,6 +115,36 @@ export function registerExtraTools(server: McpServer): void {
   );
 
   server.tool(
+    "get_reports_missing_poc",
+    "List your open reports that have no file from you, neither on the report nor on a comment. Read-only. Post the PoC on them with add_comment_with_files.",
+    {
+      program: z.string().optional().describe("Program handle"),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe("Newest open reports to check (default 50)"),
+    },
+    async (args) => reply(() => getReportsMissingPoc(args))
+  );
+
+  server.tool(
+    "add_comment_with_files",
+    "Post ONE PUBLIC comment with files (PoC screenshot, video, script) on an existing report. The API cannot do this, so it uses the operator's signed-in browser through Interceptor. Only with the operator's yes on this text and these files, checked for secrets and other people's data. It checks the account, uploads, posts once and reads the report back. If the call times out, read the report before trying again. Max 100 MB per file.",
+    {
+      report_id: z.string().describe("The HackerOne report ID"),
+      message: z.string().describe("Comment text (supports markdown)"),
+      file_paths: z
+        .array(z.string())
+        .min(1)
+        .describe("Absolute paths of the files to attach"),
+    },
+    async (args) => reply(() => addCommentWithFiles(args))
+  );
+
+  server.tool(
     "presubmit_check",
     "Run before submitting. Checks that the program is open, the asset is in scope, required fields and files are there, and lists the program's exclusions and your own similar reports. Read-only. It only sees reports of the configured account and does not judge the bug itself.",
     {
@@ -161,7 +193,7 @@ export function registerExtraTools(server: McpServer): void {
   // ── Report intents (Report Assistant drafts) ────────────────────
   server.tool(
     "prepare_report_with_files",
-    "Prepare a report that has attachments: creates a draft, uploads the files and waits until HackerOne has processed it. Does NOT submit. Show the operator the returned title, description and files, then call submit_report_intent only after their yes. Needs Report Assistant on the program. Drafts have no severity, weakness, asset or custom fields. The files leave this machine.",
+    "Prepare a report that has attachments: creates a draft, uploads the files and waits until HackerOne has processed it. Does NOT submit. Show the operator the returned title, description and files, then call submit_report_intent only after their yes. Preferred way to file, because the PoC goes in with the report. Needs Report Assistant on the program; if the draft fails, the result says how to file without one. Drafts have no severity, weakness, asset or custom fields. The files leave this machine.",
     {
       program_handle: z.string().describe("Program handle"),
       title: z.string().describe("Report title"),

@@ -62,6 +62,7 @@ claude
 |------|-------------|
 | `search_reports` | Search and filter your reports, newest first, by keyword, program, severity, state, or `needs_action` |
 | `get_reports_needing_reply` | Reports waiting for you, with the last message from the program |
+| `get_reports_missing_poc` | Your open reports with no file from you, on the report or a comment |
 | `presubmit_check` | Before submitting: program open, asset in scope, required fields and files present, exclusions, your own similar reports |
 | `get_report` | Get full report details including CVSS vector, bounty amounts, and attachments |
 | `get_report_with_conversation` | Get a report with its triage conversation thread |
@@ -91,9 +92,10 @@ claude
 
 | Tool | Description |
 |------|-------------|
-| `submit_report` | Submit a new vulnerability report to a program, with its custom fields. Cannot attach files |
+| `submit_report` | Submit a new vulnerability report to a program, with its custom fields. The API takes no files here; pass `poc_files` and the result reminds you to post them with `add_comment_with_files` |
 | `prepare_report_with_files` | Create a draft, upload files to it and wait until it is ready. Does not submit; follow with `submit_report_intent` |
-| `add_comment` | Post a public comment on a report (respond to triage). The API cannot post internal comments; limit 20/hour |
+| `add_comment` | Post a public comment on a report (respond to triage). Text only. The API cannot post internal comments; limit 20/hour |
+| `add_comment_with_files` | Post one public comment with files (screenshot, video, script) through your signed-in browser. Needs [Interceptor](https://github.com/hacker-valley-media/interceptor) |
 | `create_report_intent` | Start a Report Assistant draft (the program must have it enabled) |
 | `update_report_intent` | Change a draft's description |
 | `delete_report_intent` | Delete a draft |
@@ -101,7 +103,7 @@ claude
 | `delete_report_intent_attachment` | Remove a file from a draft |
 | `submit_report_intent` | Submit a draft in `ready_to_submit` state. This files a real report |
 
-The API has no way to attach files to a direct submission or a comment, or to close a report. Drafts are the only route for files, and the program must have Report Assistant enabled.
+The API has no way to attach files to a direct submission or a comment, or to close a report. Drafts are its only route for files, and the program must have Report Assistant enabled. A missing PoC file never stops a submission: file the report, then use `add_comment_with_files`, which drives the website instead of the API. It checks that the browser is signed in as `H1_USERNAME`, stops if the comment box holds an unsent draft, posts once, and reads the report back.
 
 Write requests are not resent after a network error, so a comment or report is never posted twice by a retry. If one fails that way, check the report before trying again.
 

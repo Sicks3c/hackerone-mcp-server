@@ -465,7 +465,7 @@ server.tool(
 // ── Tool: submit_report ───────────────────────────────────────────
 server.tool(
   "submit_report",
-  "Submit a new vulnerability report to a HackerOne program. Returns the new report ID and URL. Run presubmit_check first. Use get_program_scope and get_program_weaknesses to get the right scope/weakness IDs. Cannot attach files: use prepare_report_with_files for that.",
+  "Submit a new vulnerability report to a HackerOne program. Returns the new report ID and URL. Run presubmit_check first. Use get_program_scope and get_program_weaknesses to get the right scope/weakness IDs. Files: the API takes none here, so prefer prepare_report_with_files. Use this when the program cannot take a draft, pass the files in poc_files, and post them with add_comment_with_files right after.",
   {
     program_handle: z
       .string()
@@ -510,6 +510,12 @@ server.tool(
       .describe(
         "Extra fields the program asks for; IDs from get_program_custom_fields"
       ),
+    poc_files: z
+      .array(z.string())
+      .optional()
+      .describe(
+        "Absolute paths of the PoC files to post right after. Not sent here; the result reminds you to post them"
+      ),
   },
   async (params) => {
     try {
@@ -534,7 +540,7 @@ server.tool(
 // ── Tool: add_comment ─────────────────────────────────────────────
 server.tool(
   "add_comment",
-  "Post a PUBLIC comment on one of your own or collaborated HackerOne reports, e.g. to answer triage. The API has no internal comments: the program sees it, and replying to a Needs-more-info report hands it back to them. Limit 20 per hour.",
+  "Post a PUBLIC comment on one of your own or collaborated HackerOne reports, e.g. to answer triage. The API has no internal comments: the program sees it, and replying to a Needs-more-info report hands it back to them. Limit 20 per hour. Text only: for a screenshot, video or script use add_comment_with_files instead, not a text comment first.",
   {
     report_id: z.string().describe("The HackerOne report ID"),
     message: z.string().describe("Comment text (supports markdown)"),

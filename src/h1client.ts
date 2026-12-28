@@ -532,6 +532,7 @@ export async function submitReport(opts: {
   weakness_id?: string;
   structured_scope_id?: string;
   custom_field_values?: CustomFieldValue[];
+  poc_files?: string[];
 }) {
   const relationships: any = {
     program: {
@@ -574,6 +575,19 @@ export async function submitReport(opts: {
     title: r.attributes?.title,
     state: r.attributes?.state,
     url: `https://hackerone.com/reports/${r.id}`,
+    // Never a reason to refuse: the report is filed either way
+    poc: await pocReminder(r.id, opts.poc_files),
+  };
+}
+
+// The API takes no files on a direct submission, so say what is still to do
+async function pocReminder(reportId: string, files: string[] = []) {
+  const problems = await fileProblems(files);
+  return {
+    attached: false,
+    files,
+    ...(problems.length && { problems }),
+    next: `The report is filed, but it has no PoC file yet. Now post ${files.length ? "these files" : "the PoC (screenshot, video or script)"} on report ${reportId} with add_comment_with_files. Do not submit the report again.`,
   };
 }
 
@@ -642,7 +656,7 @@ export async function searchDisclosedReports(opts: {
 }
 
 // ── Helpers for the endpoints below ───────────────────────────────
-function assertId(value: string, name: string): string {
+export function assertId(value: string, name: string): string {
   if (!/^\d+$/.test(value)) throw new Error(`${name} must be a numeric ID`);
   return value;
 }
@@ -773,7 +787,20 @@ export async function deleteReportIntent(id: string) {
 }
 
 export async function submitReportIntent(id: string) {
-  return shape(await h1Write("POST", `${intentPath(id)}/submit`));
+  // Only for the reminder below: a failed look-up must not stop the submission
+  const files = await listReportIntentAttachments(id).then(
+    (a) => a.items?.length as number | undefined,
+    () => undefined
+  );
+  const result = shape(await h1Write("POST", `${intentPath(id)}/submit`));
+  if (files !== 0) return result;
+  return {
+    ...result,
+    poc: {
+      attached: false,
+      next: "The report is filed, but the draft had no files. Post the PoC (screenshot, video or script) on the new report with add_comment_with_files. Do not submit it again.",
+    },
+  };
 }
 
 export async function listReportIntentAttachments(id: string) {
@@ -797,6 +824,9 @@ const MIME_TYPES: Record<string, string> = {
   ".txt": "text/plain",
   ".md": "text/markdown",
   ".log": "text/plain",
+  ".py": "text/plain",
+  ".sh": "text/plain",
+  ".js": "text/plain",
 };
 
 // Returns what is wrong with a file, or null when it can be uploaded
@@ -812,7 +842,7 @@ async function fileProblem(filePath: string): Promise<string | null> {
   return null;
 }
 
-async function fileProblems(filePaths: string[]): Promise<string[]> {
+export async function fileProblems(filePaths: string[]): Promise<string[]> {
   const found = await Promise.all(filePaths.map(fileProblem));
   return found.filter((p): p is string => p !== null);
 }
@@ -844,6 +874,9 @@ export async function deleteReportIntentAttachment(
   return { deleted: attachmentId };
 }
 
+const DIRECT_ROUTE =
+  "If this program cannot take the draft, file it without one: after the operator's yes, submit_report, then add_comment_with_files with the same files. File it one way only, never both.";
+
 // ── Draft with files, ready for the operator's yes ────────────────
 export async function prepareReportWithFiles(opts: {
   program_handle: string;
@@ -859,7 +892,12 @@ export async function prepareReportWithFiles(opts: {
   }
 
   const description = `# ${opts.title}\n\n${opts.report}`;
-  const created = await createReportIntent(opts.program_handle, description);
+  const created = await createReportIntent(
+    opts.program_handle,
+    description
+  ).catch((err: any) => {
+    throw new Error(`${err.message}. ${DIRECT_ROUTE}`);
+  });
   const id = String(created.id);
 
   try {
@@ -874,12 +912,12 @@ export async function prepareReportWithFiles(opts: {
   let draft: any;
   let attachments: any;
   try {
+    // A failed step (often determine_asset) does not decide it: such drafts
+    // still become ready_to_submit, so wait for the state itself
     draft = await getReportIntent(id);
     while (
       draft.state !== "ready_to_submit" &&
       draft.state !== "update_required" &&
-      !draft.has_failing_jobs &&
-      !draft.has_canceled_jobs &&
       Date.now() < deadline
     ) {
       await sleep(3000);
@@ -915,8 +953,97 @@ export async function prepareReportWithFiles(opts: {
       : ready
         ? "Show the operator the title, description and files above. Only after their yes, call submit_report_intent."
         : draft.state === "update_required"
-          ? "HackerOne wants more detail before this can be submitted; the API does not say what. Complete the text with update_report_intent, or open the draft on the website."
+          ? `HackerOne wants more detail before this can be submitted${draft.has_failing_jobs ? ` (failed: ${failedJobs(draft)})` : "; the API does not say what"}. Complete the text with update_report_intent, or delete the draft. ${DIRECT_ROUTE}`
           : "Not ready yet. Check again with get_report_intent; do not create another draft.",
+  };
+}
+
+function failedJobs(draft: any): string {
+  return (
+    Object.entries(draft.job_status_by_type ?? {})
+      .filter(([, status]) => status === "failed")
+      .map(([job]) => job)
+      .join(", ") || "unknown step"
+  );
+}
+
+// ── Open reports that still have no PoC file ──────────────────────
+// The raw comments and state changes of a report, never from the cache
+export async function getRawActivities(reportId: string): Promise<any[]> {
+  const path = `/hackers/reports/${assertId(reportId, "report_id")}`;
+  const res = await h1Fetch(path, undefined, { skipCache: true });
+  return res.data?.relationships?.activities?.data ?? [];
+}
+
+const OPEN_STATES = ["new", "pending-program-review", "triaged", "needs-more-info"];
+
+export async function getReportsMissingPoc(
+  opts: { program?: string; limit?: number } = {}
+) {
+  const lists = await Promise.all(
+    OPEN_STATES.map((state) =>
+      h1FetchAllPages("/hackers/me/reports", {
+        sort: "-created_at",
+        "filter[state][]": state,
+        ...(opts.program && { "filter[program][]": assertHandle(opts.program) }),
+      })
+    )
+  );
+  const open = lists
+    .flat()
+    .sort((a, b) => (a.attributes.created_at < b.attributes.created_at ? 1 : -1));
+  const checked = open.slice(0, opts.limit ?? 50);
+
+  const me = process.env.H1_USERNAME?.toLowerCase();
+  const missing: any[] = [];
+  const unreadable: any[] = [];
+  const queue = [...checked];
+  const worker = async () => {
+    for (let r = queue.shift(); r; r = queue.shift()) {
+      try {
+        const { data } = await h1Fetch(`/hackers/reports/${r.id}`, undefined, {
+          skipCache: true,
+        });
+        const rel = data.relationships ?? {};
+        const reporter =
+          rel.reporter?.data?.attributes?.username?.toLowerCase();
+        const files =
+          (rel.attachments?.data ?? []).length +
+          (rel.activities?.data ?? [])
+            .filter((a: any) => {
+              const by =
+                a.relationships?.actor?.data?.attributes?.username?.toLowerCase();
+              return by && (by === me || by === reporter);
+            })
+            .reduce(
+              (n: number, a: any) =>
+                n + (a.relationships?.attachments?.data ?? []).length,
+              0
+            );
+        if (files === 0) {
+          missing.push({
+            id: r.id,
+            title: r.attributes.title,
+            state: r.attributes.state,
+            program: rel.program?.data?.attributes?.handle ?? null,
+            created_at: r.attributes.created_at,
+            url: `https://hackerone.com/reports/${r.id}`,
+          });
+        }
+      } catch (err: any) {
+        unreadable.push({ id: r.id, error: err.message });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 5 }, worker));
+  missing.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+  return {
+    account: process.env.H1_USERNAME,
+    open_reports: open.length,
+    checked: checked.length,
+    not_checked: open.length - checked.length,
+    missing_poc: missing,
+    unreadable,
   };
 }
 
@@ -1113,6 +1240,11 @@ export async function presubmitCheck(opts: {
   }
 
   problems.push(...(await fileProblems(opts.file_paths ?? [])));
+  if (!opts.file_paths?.length) {
+    warnings.push(
+      "No PoC file given. Every report should carry one (screenshot, video or script): put it on the draft, or post it with add_comment_with_files right after submitting."
+    );
+  }
 
   const endpoint = opts.endpoint?.toLowerCase();
   const possibleDuplicates = mine

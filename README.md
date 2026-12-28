@@ -51,7 +51,7 @@ Or add manually to `~/.claude.json`:
 ```bash
 claude
 > /mcp
-# You should see "hackerone" listed with 35 tools
+# You should see "hackerone" listed with 38 tools
 ```
 
 ## Tools
@@ -159,7 +159,7 @@ Analyze my report patterns — what severity gets resolved most?
 
 - Connects to the [HackerOne Hacker API v1](https://api.hackerone.com/hacker-resources/) using your personal API token
 - Runs locally over stdio — your credentials never leave your machine
-- Supports both read and write operations (submit reports, add comments, close reports)
+- Supports both read and write operations (submit reports, add comments, manage drafts)
 - Auto-paginates programs, scope, and weakness endpoints so nothing gets silently truncated
 - Uses server-side API filters where available (program, severity, state) for faster searches
 - Built-in retry with exponential backoff for rate limit handling

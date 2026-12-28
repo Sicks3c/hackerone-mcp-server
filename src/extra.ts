@@ -171,7 +171,7 @@ export function registerExtraTools(server: McpServer): void {
 
   server.tool(
     "triage_context",
-    "Get everything needed for a verdict on a report before it is submitted: presubmit_check, mechanical checks on the text, the program's policy and exclusions, HackerOne's core ineligible list, and how this program closed your earlier reports, with its reasons. Pass the text, or the report_intent_id of a draft. Read-only. It does not judge the bug: give the result to a reader that did not write the report, with the h1-triage skill, for SUBMIT / NEEDS FIXES / DO NOT SUBMIT. That verdict is advice and never blocks a submission.",
+    "Get everything needed for a verdict on a report before it is submitted: presubmit_check, mechanical checks on the text, the program's policy and exclusions, HackerOne's core ineligible list, and how this program closed your earlier reports, with its reasons. Pass the text, or the report_intent_id of a draft. Read-only. It does not judge the bug: give the result to a reader that did not write the report, for SUBMIT / NEEDS FIXES / DO NOT SUBMIT. That verdict is advice and never blocks a submission.",
     {
       program_handle: z.string().describe("Program handle"),
       asset: z.string().describe("Affected host, URL or app ID"),

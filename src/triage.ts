@@ -181,7 +181,7 @@ export async function triageContext(opts: {
       warnings: presubmit.warnings,
       text,
     },
-    next: "These checks do not judge the bug. Give this result and the report to a reader that did not write it, with the h1-triage skill, for the verdict: SUBMIT, NEEDS FIXES or DO NOT SUBMIT. The verdict is advice; the operator decides.",
+    next: "These checks do not judge the bug. Give this result and the report to a reader that did not write it, for the verdict: SUBMIT, NEEDS FIXES or DO NOT SUBMIT. The verdict is advice; the operator decides.",
     report: { title, ...(opts.report_intent_id && { text: report }) },
     program: presubmit.program,
     matching_assets: presubmit.matching_assets,

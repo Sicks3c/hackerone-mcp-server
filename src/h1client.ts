@@ -46,7 +46,7 @@ function getAuth(): string {
 }
 
 // ── HTTP helpers with retry + backoff ─────────────────────────────
-async function h1Fetch(
+export async function h1Fetch(
   path: string,
   params?: Record<string, string>,
   options?: { skipCache?: boolean }
@@ -161,7 +161,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 // ── Auto-pagination helper ────────────────────────────────────────
-async function h1FetchAllPages(
+export async function h1FetchAllPages(
   path: string,
   extraParams?: Record<string, string>,
   maxPages = 20
@@ -707,7 +707,7 @@ export function assertId(value: string, name: string): string {
   return value;
 }
 
-function assertHandle(handle: string): string {
+export function assertHandle(handle: string): string {
   if (!/^[A-Za-z0-9_-]+$/.test(handle)) {
     throw new Error("program handle may only contain letters, digits, - and _");
   }
@@ -1028,7 +1028,7 @@ export async function prepareReportWithFiles(opts: {
     next: !allFiles
       ? `Only ${files.length} of ${opts.file_paths.length} files are on the draft. Fix that before submitting.`
       : ready
-        ? "HackerOne picks the severity and asset of a draft itself, leaves the weakness empty and often rewrites the text. To keep yours, delete this draft and use submit_report with poc_files. Otherwise show the operator the title, description and files above, and only after their yes call submit_report_intent."
+        ? "HackerOne picks the severity and asset of a draft itself, leaves the weakness empty and often rewrites the text. To keep yours, delete this draft and use submit_report with poc_files. Otherwise get a verdict on it (triage_context with this report_intent_id), show the operator that and the title, description and files above, and only after their yes call submit_report_intent."
         : draft.state === "update_required"
           ? `HackerOne wants more detail before this can be submitted${draft.has_failing_jobs ? ` (failed: ${failedJobs(draft)})` : "; the API does not say what"}. Complete the text with update_report_intent, or delete the draft. ${DIRECT_ROUTE}`
           : "Not ready yet. Check again with get_report_intent; do not create another draft.",

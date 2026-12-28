@@ -548,3 +548,107 @@ test("search_disclosed_reports filters by program and keyword on the server", as
   assert.equal(calls[0].query.queryString, "disclosed:true AND team_handle:acme AND (ssrf)");
   assert.equal(json[0].weakness, "SSRF");
 });
+
+const goodReport = `## Summary
+A member reads any customer's invoice.
+
+## Steps to Reproduce
+1. Sign in as account A.
+2. Send the request:
+
+\`\`\`
+GET /api/v2/invoices/42 HTTP/1.1
+Host: api.acme.com
+\`\`\`
+
+3. The response holds account B's invoice.
+
+## Impact
+A member of one tenant reads the invoices of every other tenant.`;
+
+function closedReport(id, state, by, message) {
+  const r = report(id);
+  r.attributes.state = state;
+  const full = structuredClone(r);
+  full.relationships.activities = {
+    data: [
+      {
+        id: `${id}1`,
+        type: `activity-bug-${state}`,
+        attributes: { message, created_at: "2026-12-02" },
+        relationships: { actor: { data: { type: "user", attributes: { username: by } } } },
+      },
+    ],
+  };
+  routes[`GET /hackers/reports/${id}`] = { data: full };
+  return r;
+}
+
+async function triage(handle, setup, over) {
+  presubmitRoutes(setup);
+  for (const key of Object.keys(routes)) {
+    if (key.includes("/programs/acme")) routes[key.replace("/acme", `/${handle}`)] = routes[key];
+  }
+  return run("triage_context", {
+    program_handle: handle,
+    title: "IDOR in invoice export",
+    asset: "api.acme.com",
+    severity_rating: "high",
+    weakness_id: "1",
+    report: goodReport,
+    ...over,
+  });
+}
+
+test("triage_context passes a clean text and reports why earlier ones were closed", async () => {
+  const mine = [
+    closedReport(71, "informative", "triager", "This is expected behavior."),
+    closedReport(72, "not-applicable", "me", "Closed by mistake"),
+    closedReport(73, "resolved", "triager", "Fixed"),
+  ];
+  const { json } = await triage("tri1", { prog: { policy: "No rate limiting." }, scopes: [scope(1, "*.acme.com")], mine });
+  assert.equal(json.hard_checks.result, "PASSED");
+  assert.deepEqual(json.hard_checks.text, []);
+  assert.equal(json.policy, "No rate limiting.");
+  assert.equal(json.our_history.accepted, 1);
+  // A report I closed myself is no sign of how the program judges
+  assert.deepEqual(json.our_history.rejected_with_reason.map((r) => [r.id, r.why]), [
+    ["71", "This is expected behavior."],
+  ]);
+  assert.equal(sent("POST").length, 0);
+});
+
+test("triage_context takes the reason from the comment before an empty closing, not from a reminder", async () => {
+  const r = closedReport(74, "informative", "triager", ".");
+  const acts = routes["GET /hackers/reports/74"].data.relationships.activities.data;
+  const say = (type, message, created_at) =>
+    acts.push({ id: created_at, type, attributes: { message, created_at }, relationships: { actor: { data: { type: "user", attributes: { username: "triager" } } } } });
+  say("activity-comment", "Members may read this setting by design.", "2026-11-30");
+  say("activity-nmi-reminder-comment", "Just a quick reminder: we need more information.", "2026-12-01");
+  const { json } = await triage("tri7", { scopes: [scope(1, "*.acme.com")], mine: [r] });
+  assert.equal(json.our_history.rejected_with_reason[0].why, "Members may read this setting by design.");
+});
+
+test("triage_context flags broken text and a blocked program", async () => {
+  const bad = "1. Open TODO\n1. Click\n1. Done\nCookie: session=" + "a".repeat(60) + "\nThis could lead to account takeover.";
+  const text = await triage("tri2", { scopes: [scope(1, "*.acme.com")] }, { report: bad });
+  assert.equal(text.json.hard_checks.result, "NEEDS FIXES");
+  assert.deepEqual(text.json.hard_checks.text.map((t) => t.check).sort(), [
+    "no_impact", "no_request", "no_steps", "numbering", "placeholder", "secret", "theoretical_language",
+  ]);
+  const closed = await triage("tri3", { prog: { submission_state: "paused" } });
+  assert.equal(closed.json.hard_checks.result, "BLOCKED");
+});
+
+test("triage_context reads the text of a draft", async () => {
+  routes["GET /hackers/report_intents/9"] = {
+    data: { id: "9", type: "report-intent", attributes: { title: "Draft title", description: goodReport } },
+  };
+  const { json } = await triage("tri4", { scopes: [scope(1, "*.acme.com")] }, { title: undefined, report: undefined, report_intent_id: "9" });
+  assert.equal(json.report.title, "Draft title");
+  assert.equal(json.report.text, goodReport);
+  const separate = await triage("tri6", {}, { report: goodReport.split("## Impact")[0], impact: "Reads other tenants' invoices." });
+  assert.ok(!separate.json.hard_checks.text.some((t) => t.check === "no_impact"));
+  const none = await triage("tri5", {}, { report: undefined });
+  assert.ok(none.isError ?? none.text?.startsWith("Error"));
+});

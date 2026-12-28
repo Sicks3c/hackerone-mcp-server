@@ -64,6 +64,7 @@ claude
 | `get_reports_needing_reply` | Reports waiting for you, with the last message from the program |
 | `get_reports_missing_poc` | Your open reports with no file from you, on the report or a comment |
 | `presubmit_check` | Before submitting: program open, asset in scope, required fields and files present, exclusions, your own similar reports |
+| `triage_context` | Everything for a verdict before submitting: the pre-check, text checks, policy, exclusions and why this program closed your earlier reports |
 | `get_report` | Get full report details including CVSS vector, bounty amounts, and attachments |
 | `get_report_with_conversation` | Get a report with its triage conversation thread |
 | `get_report_activities` | Get activity timeline (comments, state changes, bounties) |

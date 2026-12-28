@@ -21,6 +21,7 @@ import {
   uploadReportIntentAttachments,
   type ProgramResource,
 } from "./h1client.js";
+import { triageContext } from "./triage.js";
 
 async function reply(work: () => Promise<unknown>) {
   try {
@@ -146,7 +147,7 @@ export function registerExtraTools(server: McpServer): void {
 
   server.tool(
     "presubmit_check",
-    "Run before submitting. Checks that the program is open, the asset is in scope, required fields and files are there, and lists the program's exclusions and your own similar reports. Read-only. It only sees reports of the configured account and does not judge the bug itself.",
+    "Run before submitting. Checks that the program is open, the asset is in scope, required fields and files are there, and lists the program's exclusions and your own similar reports. Read-only. It only sees reports of the configured account and does not judge the bug itself; triage_context gives what a verdict needs.",
     {
       program_handle: z.string().describe("Program handle"),
       title: z.string().describe("Title of the report you plan to submit"),
@@ -166,6 +167,30 @@ export function registerExtraTools(server: McpServer): void {
         .describe("Absolute paths of files you plan to attach"),
     },
     async (args) => reply(() => presubmitCheck(args))
+  );
+
+  server.tool(
+    "triage_context",
+    "Get everything needed for a verdict on a report before it is submitted: presubmit_check, mechanical checks on the text, the program's policy and exclusions, HackerOne's core ineligible list, and how this program closed your earlier reports, with its reasons. Pass the text, or the report_intent_id of a draft. Read-only. It does not judge the bug: give the result to a reader that did not write the report, with the h1-triage skill, for SUBMIT / NEEDS FIXES / DO NOT SUBMIT. That verdict is advice and never blocks a submission.",
+    {
+      program_handle: z.string().describe("Program handle"),
+      asset: z.string().describe("Affected host, URL or app ID"),
+      title: z.string().optional().describe("Report title; not needed with report_intent_id"),
+      report: z
+        .string()
+        .optional()
+        .describe("Full report in markdown; not needed with report_intent_id"),
+      impact: z.string().optional().describe("Impact text, when it is not in the report"),
+      report_intent_id: z.string().optional().describe("ID of a draft to check instead of a text"),
+      endpoint: z
+        .string()
+        .optional()
+        .describe("Affected path; finds your own reports that mention it"),
+      severity_rating: z.enum(["none", "low", "medium", "high", "critical"]).optional(),
+      weakness_id: z.string().optional(),
+      file_paths: z.array(z.string()).optional().describe("Absolute paths of the PoC files"),
+    },
+    async (args) => reply(() => triageContext(args))
   );
 
   // ── Program details ─────────────────────────────────────────────

@@ -465,7 +465,7 @@ server.tool(
 // ── Tool: submit_report ───────────────────────────────────────────
 server.tool(
   "submit_report",
-  "SUBMIT a report to a HackerOne program, complete, in one call: your exact text, severity, weakness, asset, and the PoC files. Preferred way to file. Irreversible: only with the operator's yes on the report, its files and the comment text. Run presubmit_check first; get the IDs from get_program_scope and get_program_weaknesses. The API takes no files here, so poc_files are posted as a public comment right after, through the operator's signed-in browser. If that fails the report is still filed and the result says what to do. filed_as shows what HackerOne stored.",
+  "SUBMIT a report to a HackerOne program, complete, in one call: your exact text, severity, weakness, asset, and the PoC files. Preferred way to file. Irreversible: only with the operator's yes on the report, its files and the comment text. Run triage_context first (it includes presubmit_check) and show the operator the verdict; get the IDs from get_program_scope and get_program_weaknesses. The API takes no files here, so poc_files are posted as a public comment right after, through the operator's signed-in browser. If that fails the report is still filed and the result says what to do. filed_as shows what HackerOne stored.",
   {
     program_handle: z
       .string()
